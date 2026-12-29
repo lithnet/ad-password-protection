@@ -1,0 +1,4 @@
+summary: "Fixes an issue where relative paths given to Set-PasswordFilterConfig, Open-Store, and the Import cmdlets could resolve to the wrong directory, and where Set-PasswordFilterConfig could save a relative store path"
+type: fix
+priority: normal
+breaking: false

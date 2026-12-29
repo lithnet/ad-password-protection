@@ -82,7 +82,7 @@ Severity=Warning
 Facility=System
 SymbolicName=MSG_PASSWORD_REJECTED_ON_ERROR
 Language=English
-The password %1 request was rejected. The module is configured to deny password requests when an error occurs.
+The password %1 request was rejected because an error occurred while evaluating password policy.
 .
 
 MessageId=0x2002

@@ -62,6 +62,8 @@ Accept wildcard characters: False
 ### -StorePath
 The path to the password store
 
+Changing the store path on a domain controller where the password filter is registered requires restarting the domain controller for the running filter to use the new location.
+
 ```yaml
 Type: String
 Parameter Sets: (All)

@@ -5,72 +5,212 @@
 #include "stringnormalization.h"
 #include "passwordevaluator.h"
 #include <regex>
+#include <system_error>
 #include <Shlwapi.h>
 #include "utils.h"
 #include "complexityevaluator.h"
 #include "v3store.h"
 
-int ProcessPassword(const SecureArrayT<WCHAR> &password, const std::wstring &accountName, const std::wstring &fullName, const BOOLEAN &setOperation)
+namespace
 {
-	eventlog::getInstance().logw(EVENTLOG_INFORMATION_TYPE, MSG_PROCESSING_REQUEST, 3, setOperation ? L"set" : L"change", accountName.c_str(), fullName.c_str());
-
-	const registry reg = registry::GetRegistryForUser(accountName);
-
-	if (!ProcessPasswordLength(password, accountName, fullName, setOperation, reg))
+	enum class PolicyCheckOutcome
 	{
-		return PASSWORD_REJECTED_LENGTH;
+		Passed,
+		Rejected,
+		FailedClosedOnError
+	};
+
+	static constexpr PolicyCheckDefinition kDefaultPolicyChecks[] =
+	{
+		{ L"MinimumLength", PASSWORD_REJECTED_LENGTH, &ProcessPasswordLength },
+		{ L"ComplexityThreshold", PASSWORD_REJECTED_COMPLEXITY_THRESHOLD, &ProcessPasswordComplexityThreshold },
+		{ L"ComplexityPoints", PASSWORD_REJECTED_COMPLEXITY_POINTS, &ProcessPasswordComplexityPoints },
+		{ L"RegexApprove", PASSWORD_REJECTED_REGEX_APPROVE, &ProcessPasswordRegexApprove },
+		{ L"RegexReject", PASSWORD_REJECTED_REGEX_REJECT, &ProcessPasswordRegexReject },
+		{ L"ValidatePasswordDoesntContainAccountName", PASSWORD_REJECTED_CONTAINS_ACCOUNT_NAME, &ProcessPasswordDoesntContainAccountName },
+		{ L"ValidatePasswordDoesntContainFullName", PASSWORD_REJECTED_CONTAINS_FULL_NAME, &ProcessPasswordDoesntContainFullName },
+		{ L"BannedPasswordStore", PASSWORD_REJECTED_BANNED, &ProcessPasswordRaw },
+		{ L"NormalizedBannedWordStore", PASSWORD_REJECTED_BANNED_NORMALIZED_WORD, &ProcessPasswordNormalizedWordStore },
+		{ L"NormalizedBannedPasswordStore", PASSWORD_REJECTED_BANNED_NORMALIZED_PASSWORD, &ProcessPasswordNormalizedPasswordStore },
+	};
+
+	// Per-check failure handlers and eventlog::logw/getHandle are noexcept; keep these catch paths strictly stack-only and allocation-free
+	// so an allocation failure under memory pressure cannot trigger std::terminate() inside LSASS.
+	void LogCheckUnexpectedFailure(LPCWSTR checkName, LPCWSTR operationName, LPCWSTR accountName, const char* reason) noexcept
+	{
+		wchar_t detail[512] = {};
+		_snwprintf_s(
+			detail,
+			_countof(detail),
+			_TRUNCATE,
+			L"Policy check '%ls' failed during password %ls evaluation for '%ls' and failed closed: %hs",
+			checkName,
+			operationName,
+			accountName != nullptr ? accountName : L"",
+			reason != nullptr ? reason : "Unknown exception");
+		OutputDebugStringW(detail);
+		eventlog::getInstance().logw(EVENTLOG_ERROR_TYPE, MSG_UNEXPECTEDERROR, 1, detail);
 	}
 
-	if (!ProcessPasswordComplexityThreshold(password, accountName, fullName, setOperation, reg))
+	PolicyCheckOutcome RunSinglePolicyCheck(
+		const PolicyCheckDefinition& check,
+		LPCWSTR checkName,
+		LPCWSTR operationName,
+		const SecureArrayT<WCHAR>& password,
+		const std::wstring& accountName,
+		const std::wstring& fullName,
+		const BOOLEAN& setOperation,
+		const registry& reg) noexcept
 	{
-		return PASSWORD_REJECTED_COMPLEXITY_THRESHOLD;
+		try
+		{
+			const BOOLEAN passed = check.evaluate(password, accountName, fullName, setOperation, reg);
+			return passed ? PolicyCheckOutcome::Passed : PolicyCheckOutcome::Rejected;
+		}
+		catch (std::regex_error const& e)
+		{
+			wchar_t detail[512] = {};
+			_snwprintf_s(
+				detail,
+				_countof(detail),
+				_TRUNCATE,
+				L"Policy check '%ls' failed during password %ls evaluation for '%ls' and failed closed (regex_error code %d: %hs). Verify that the configured ECMAScript regular expression is valid.",
+				checkName,
+				operationName,
+				accountName.c_str(),
+				static_cast<int>(e.code()),
+				e.what() != nullptr ? e.what() : "regex_error");
+			OutputDebugStringW(detail);
+			eventlog::getInstance().logw(EVENTLOG_ERROR_TYPE, MSG_UNEXPECTEDERROR, 1, detail);
+			return PolicyCheckOutcome::FailedClosedOnError;
+		}
+		catch (std::system_error const& e)
+		{
+			wchar_t codeBuf[32] = {};
+			wchar_t detail[512] = {};
+			_snwprintf_s(codeBuf, _countof(codeBuf), _TRUNCATE, L"%d", e.code().value());
+			_snwprintf_s(
+				detail,
+				_countof(detail),
+				_TRUNCATE,
+				L"Policy check '%ls' failed during password %ls evaluation for '%ls' and failed closed: %hs",
+				checkName,
+				operationName,
+				accountName.c_str(),
+				e.what() != nullptr ? e.what() : "system_error");
+			OutputDebugStringW(detail);
+			eventlog::getInstance().logw(EVENTLOG_ERROR_TYPE, MSG_WIN32ERROR, 2, codeBuf, detail);
+			return PolicyCheckOutcome::FailedClosedOnError;
+		}
+		catch (std::exception const& e)
+		{
+			LogCheckUnexpectedFailure(checkName, operationName, accountName.c_str(), e.what());
+			return PolicyCheckOutcome::FailedClosedOnError;
+		}
+		catch (...)
+		{
+			LogCheckUnexpectedFailure(checkName, operationName, accountName.c_str(), "No exception information was available.");
+			return PolicyCheckOutcome::FailedClosedOnError;
+		}
+	}
+}
+
+int EvaluatePasswordPolicyChecks(
+	const SecureArrayT<WCHAR> &password,
+	const std::wstring &accountName,
+	const std::wstring &fullName,
+	const BOOLEAN &setOperation,
+	const registry &reg,
+	const PolicyCheckDefinition* checks,
+	size_t checkCount)
+{
+	const LPCWSTR operationName = setOperation ? L"set" : L"change";
+
+	eventlog::getInstance().logw(EVENTLOG_INFORMATION_TYPE, MSG_PROCESSING_REQUEST, 3, operationName, accountName.c_str(), fullName.c_str());
+
+	if (checks == nullptr && checkCount > 0)
+	{
+		LogCheckUnexpectedFailure(L"PolicyCheckTable", operationName, accountName.c_str(), "Policy check table was null.");
+		return FILTER_ERROR;
 	}
 
-	if (!ProcessPasswordComplexityPoints(password, accountName, fullName, setOperation, reg))
+	bool hadCheckFailure = false;
+
+	for (size_t i = 0; i < checkCount; ++i)
 	{
-		return PASSWORD_REJECTED_COMPLEXITY_POINTS;
+		const PolicyCheckDefinition& check = checks[i];
+		const LPCWSTR checkName = (check.checkName != nullptr) ? check.checkName : L"UnknownCheck";
+
+		if (check.evaluate == nullptr)
+		{
+			LogCheckUnexpectedFailure(checkName, operationName, accountName.c_str(), "Policy check handler was null.");
+			hadCheckFailure = true;
+			continue;
+		}
+
+		const PolicyCheckOutcome outcome = RunSinglePolicyCheck(
+			check,
+			checkName,
+			operationName,
+			password,
+			accountName,
+			fullName,
+			setOperation,
+			reg);
+
+		if (outcome == PolicyCheckOutcome::Rejected)
+		{
+			return check.rejectionCode;
+		}
+
+		if (outcome == PolicyCheckOutcome::FailedClosedOnError)
+		{
+			hadCheckFailure = true;
+		}
 	}
 
-	if (!ProcessPasswordRegexApprove(password, accountName, fullName, setOperation, reg))
+	if (hadCheckFailure)
 	{
-		return PASSWORD_REJECTED_REGEX_APPROVE;
-	}
-
-	if (!ProcessPasswordRegexReject(password, accountName, fullName, setOperation, reg))
-	{
-		return PASSWORD_REJECTED_REGEX_REJECT;
-	}
-
-	if (!ProcessPasswordDoesntContainAccountName(password, accountName, fullName, setOperation, reg))
-	{
-		return PASSWORD_REJECTED_CONTAINS_ACCOUNT_NAME;
-	}
-
-	if (!ProcessPasswordDoesntContainFullName(password, accountName, fullName, setOperation, reg))
-	{
-		return PASSWORD_REJECTED_CONTAINS_FULL_NAME;
-	}
-
-	if (!ProcessPasswordRaw(password, accountName, fullName, setOperation, reg))
-	{
-		return PASSWORD_REJECTED_BANNED;
-	}
-
-	if (!ProcessPasswordNormalizedWordStore(password, accountName, fullName, setOperation, reg))
-	{
-		return PASSWORD_REJECTED_BANNED_NORMALIZED_WORD;
-	}
-
-	if (!ProcessPasswordNormalizedPasswordStore(password, accountName, fullName, setOperation, reg))
-	{
-		return PASSWORD_REJECTED_BANNED_NORMALIZED_PASSWORD;
+		OutputDebugString(L"Password was rejected because one or more policy checks failed during evaluation");
+		return FILTER_ERROR;
 	}
 
 	OutputDebugString(L"Password was approved by all modules");
 
-	eventlog::getInstance().logw(EVENTLOG_SUCCESS, MSG_PASSWORD_APPROVED, 3, setOperation ? L"set" : L"change", accountName.c_str(), fullName.c_str());
+	eventlog::getInstance().logw(EVENTLOG_SUCCESS, MSG_PASSWORD_APPROVED, 3, operationName, accountName.c_str(), fullName.c_str());
 
 	return PASSWORD_APPROVED;
+}
+
+int ProcessPassword(const SecureArrayT<WCHAR> &password, const std::wstring &accountName, const std::wstring &fullName, const BOOLEAN &setOperation, const registry &reg)
+{
+	return EvaluatePasswordPolicyChecks(
+		password,
+		accountName,
+		fullName,
+		setOperation,
+		reg,
+		kDefaultPolicyChecks,
+		_countof(kDefaultPolicyChecks));
+}
+
+int ProcessPassword(const SecureArrayT<WCHAR> &password, const std::wstring &accountName, const std::wstring &fullName, const BOOLEAN &setOperation)
+{
+	try
+	{
+		const registry reg = registry::GetRegistryForUser(accountName);
+		return ProcessPassword(password, accountName, fullName, setOperation, reg);
+	}
+	catch (std::exception const& e)
+	{
+		LogCheckUnexpectedFailure(L"RegistryPolicyContext", setOperation ? L"set" : L"change", accountName.c_str(), e.what());
+		return FILTER_ERROR;
+	}
+	catch (...)
+	{
+		LogCheckUnexpectedFailure(L"RegistryPolicyContext", setOperation ? L"set" : L"change", accountName.c_str(), "No exception information was available.");
+		return FILTER_ERROR;
+	}
 }
 
 BOOLEAN ProcessPasswordRaw(const SecureArrayT<WCHAR> &password, const std::wstring &accountName, const std::wstring &fullName, const BOOLEAN &setOperation, const registry &reg)

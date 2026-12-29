@@ -10,6 +10,14 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
 {
     internal sealed class BinaryStoreInstance
     {
+        private const string BatchGuardFileName = "staging.db.lock";
+
+        // Range files are replaced whole, never rewritten in place. Readers share them in the same way as the
+        // password filter, so a read does not block the filter, another reader, or the replacement of the file.
+        private const FileShare StoreFileReadShare = FileShare.ReadWrite | FileShare.Delete;
+
+        private FileStream batchGuard;
+
         public bool IsInBatch { get; private set; }
 
         public string StorePath { get; }
@@ -42,10 +50,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
                 file.Delete();
             }
 
-            foreach (FileInfo file in directory.EnumerateFiles("*.db.bin", SearchOption.TopDirectoryOnly))
-            {
-                file.Delete();
-            }
+            this.DeleteStagingFiles();
         }
 
         public HashSet<byte[]> GetHashes(string range)
@@ -171,20 +176,106 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
 
         public void StartBatch()
         {
+            if (this.IsInBatch)
+            {
+                throw new InvalidOperationException($"A batch is already open on the store at {this.StorePath}");
+            }
+
+            // The guard is held open, unshared, for the life of the batch, and the operating system releases
+            // it if the process ends. Opening it fails while any other writer has a batch open on this store.
+            FileStream guard = new FileStream(Path.Combine(this.StorePath, BatchGuardFileName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+
+            try
+            {
+                // With the guard held, staging files found here belong to a batch that never completed. Its data
+                // was not committed, and a partly written file would fail consolidation, so the batch starts clean.
+                this.DeleteStagingFiles();
+            }
+            catch
+            {
+                guard.Dispose();
+                throw;
+            }
+
+            this.batchGuard = guard;
             this.IsInBatch = true;
         }
 
         public void EndBatch(OperationProgress progress, CancellationToken ct)
         {
-            this.ConsolidateAndSort(progress, ct);
+            if (!this.IsInBatch)
+            {
+                return;
+            }
+
+            bool completed = false;
+
+            try
+            {
+                this.ConsolidateAndSort(progress, ct);
+                completed = true;
+            }
+            finally
+            {
+                if (completed)
+                {
+                    this.IsInBatch = false;
+                    this.ReleaseBatchGuard();
+                }
+                else
+                {
+                    this.AbortBatch();
+                }
+            }
+        }
+
+        public void AbortBatch()
+        {
+            if (!this.IsInBatch)
+            {
+                return;
+            }
+
             this.IsInBatch = false;
+
+            try
+            {
+                this.DeleteStagingFiles();
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                // The batch is abandoned while another error is being reported. Staging files are never
+                // read as store data, and the next batch removes any that remain before it starts.
+                Trace.WriteLine($"Could not remove the staging files in {this.StorePath}: {ex}");
+            }
+            finally
+            {
+                this.ReleaseBatchGuard();
+            }
+        }
+
+        private void ReleaseBatchGuard()
+        {
+            this.batchGuard?.Dispose();
+            this.batchGuard = null;
+        }
+
+        private void DeleteStagingFiles()
+        {
+            DirectoryInfo directory = new DirectoryInfo(this.StorePath);
+
+            // Only batches write staging files. A replacement file (.db.tmp) can belong to a writer that is
+            // updating the store directly without the guard, so those are left to the writer that created them.
+            foreach (FileInfo file in directory.EnumerateFiles("*.db.bin", SearchOption.TopDirectoryOnly))
+            {
+                file.Delete();
+            }
         }
 
         private void AddHashRangeToTempStore(HashSet<byte[]> hashes, string range)
         {
             string file = Path.Combine(this.StorePath, $"{range}.db.bin");
             this.WriteStoreFile(file, true, hashes);
-            this.IsInBatch = true;
         }
 
         internal int GetHashCount(string range)
@@ -296,7 +387,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
                 }
             }
 
-            using BinaryReader reader = new BinaryReader(File.Open(file, FileMode.Open));
+            using BinaryReader reader = new BinaryReader(File.Open(file, FileMode.Open, FileAccess.Read, StoreFileReadShare));
 
             while (reader.BaseStream.Position < reader.BaseStream.Length)
             {
@@ -323,7 +414,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
 
             long firstRow = 0;
 
-            using (BinaryReader reader = new BinaryReader(File.Open(file, FileMode.Open, FileAccess.Read)))
+            using (BinaryReader reader = new BinaryReader(File.Open(file, FileMode.Open, FileAccess.Read, StoreFileReadShare)))
             {
                 long length = reader.BaseStream.Length;
 

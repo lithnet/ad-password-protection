@@ -37,6 +37,36 @@ Describe 'LPP installation' {
         }
     }
 
+    Context 'cmdlet help' {
+        BeforeAll {
+            Import-Module LithnetPasswordProtection -ErrorAction Stop
+            $script:helpFile = Join-Path $modulePath 'en-US\LithnetPasswordProtection.dll-Help.xml'
+        }
+
+        It 'contains the cmdlet help file' {
+            Test-Path $script:helpFile -PathType Leaf | Should -BeTrue
+        }
+
+        It 'shows the examples for Set-PasswordFilterConfig' {
+            $examples = @((Get-Help Set-PasswordFilterConfig -Full).examples.example | Where-Object { $_ })
+            $examples.Count | Should -BeGreaterThan 0
+            ($examples | Out-String) | Should -Match 'Set-PasswordFilterConfig -Enabled'
+        }
+
+        It 'shows a description and an example for every exported command' {
+            foreach ($command in (Get-Command -Module LithnetPasswordProtection)) {
+                $help = Get-Help $command.Name -Full
+                # Without the help file the synopsis falls back to the command syntax, which starts with the command name
+                "$($help.Synopsis)".Trim() | Should -Not -BeLike "$($command.Name)*" -Because "$($command.Name) should have a description"
+                @($help.examples.example | Where-Object { $_ }).Count | Should -BeGreaterThan 0 -Because "$($command.Name) should have an example"
+            }
+        }
+
+        It 'contains no Lithnet email addresses in the help' {
+            Select-String -LiteralPath $script:helpFile -Pattern '@lithnet\.io' | Should -BeNullOrEmpty
+        }
+    }
+
     Context 'exported commands' {
         BeforeAll {
             Import-Module LithnetPasswordProtection -ErrorAction Stop

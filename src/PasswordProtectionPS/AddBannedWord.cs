@@ -5,7 +5,7 @@ using System.Threading;
 namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
 {
     [Cmdlet(VerbsCommon.Add, "BannedWord", DefaultParameterSetName = "String")]
-    public class AddBannedWord : PasswordProtectionCmdletBase
+    public class AddBannedWord : StoreBatchCmdlet
     {
         [Parameter(Mandatory = true, Position = 1, ValueFromPipeline = true, ParameterSetName = "String"), ValidateNotNullOrEmpty]
         public string Value { get; set; }
@@ -20,19 +20,19 @@ namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
             Global.OpenExistingDefaultOrThrow();
             this.progress = new OperationProgress();
 
-            Global.Store.StartBatch(StoreType.Word);
+            this.StartBatch(StoreType.Word);
             base.BeginProcessing();
         }
 
         protected override void EndProcessing()
         {
-            Global.Store.EndBatch(StoreType.Word, this.progress, CancellationToken.None);
+            this.InvokeStoreOperation(() => this.CompleteBatch(this.progress));
             base.EndProcessing();
         }
 
         protected override void ProcessRecord()
         {
-            Global.Store.AddToStore(this.ParameterSetName == "String" ? this.Value : this.SecureString.SecureStringToString(), StoreType.Word);
+            this.InvokeStoreOperation(() => Global.Store.AddToStore(this.ParameterSetName == "String" ? this.Value : this.SecureString.SecureStringToString(), StoreType.Word));
         }
     }
 }

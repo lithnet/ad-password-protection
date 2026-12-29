@@ -18,6 +18,7 @@
 	<ItemGroup>
 		<PackageReference Include="MSTest.TestAdapter" Version="3.8.3" />
 		<PackageReference Include="MSTest.TestFramework" Version="3.8.3" />
+		<PackageReference Include="Microsoft.PowerShell.5.ReferenceAssemblies" Version="1.1.0" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -28,5 +29,6 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\PasswordProtection\Lithnet.ActiveDirectory.PasswordProtection.csproj" />
+		<ProjectReference Include="..\PasswordProtectionPS\Lithnet.ActiveDirectory.PasswordProtection.PowerShell.csproj" />
 	</ItemGroup>
 </Project>

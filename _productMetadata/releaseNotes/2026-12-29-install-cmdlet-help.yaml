@@ -1,0 +1,4 @@
+summary: "Fixes an issue where Get-Help did not show descriptions and examples for the PowerShell cmdlets after installation"
+type: fix
+priority: normal
+breaking: false

@@ -5,7 +5,7 @@ using System.Threading;
 namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
 {
     [Cmdlet(VerbsCommon.Remove, "CompromisedPassword", DefaultParameterSetName = "String")]
-    public class RemoveCompromisedPassword : PasswordProtectionCmdletBase
+    public class RemoveCompromisedPassword : StoreBatchCmdlet
     {
         [Parameter(Mandatory = true, Position = 1, ValueFromPipeline = true, ParameterSetName = "String"), ValidateNotNullOrEmpty]
         public string Value { get; set; }
@@ -20,19 +20,19 @@ namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
             Global.OpenExistingDefaultOrThrow();
             this.progress = new OperationProgress();
 
-            Global.Store.StartBatch(StoreType.Password);
+            this.StartBatch(StoreType.Password);
             base.BeginProcessing();
         }
 
         protected override void EndProcessing()
         {
-            Global.Store.EndBatch(StoreType.Password, this.progress, CancellationToken.None);
+            this.InvokeStoreOperation(() => this.CompleteBatch(this.progress));
             base.EndProcessing();
         }
 
         protected override void ProcessRecord()
         {
-            Global.Store.RemoveFromStore(this.ParameterSetName == "String" ? this.Value : this.SecureString.SecureStringToString(), StoreType.Password);
+            this.InvokeStoreOperation(() => Global.Store.RemoveFromStore(this.ParameterSetName == "String" ? this.Value : this.SecureString.SecureStringToString(), StoreType.Password));
         }
     }
 }
