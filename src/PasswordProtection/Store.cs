@@ -49,6 +49,8 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
 
             int currentCount = 0;
 
+            using StoreBatch batch = store.CreateBatch(storeType);
+
             foreach (string line in GetLinesFromFile(sourceFile, progress))
             {
                 ct.ThrowIfCancellationRequested();
@@ -93,7 +95,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
                     if (!batched)
                     {
                         batched = true;
-                        store.StartBatch(storeType);
+                        batch.Start();
                     }
 
                     progress.Status = "Flushing batch to store";
@@ -111,7 +113,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
             if (batched)
             {
                 progress.Status = "Sorting hashes into store";
-                store.EndBatch(storeType, progress, ct);
+                batch.Complete(progress, ct);
             }
 
             progress.Status = "Done";
@@ -205,6 +207,8 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
 
             HashSet<byte[]> hashes = new HashSet<byte[]>(ByteArrayComparer.Comparer);
 
+            using StoreBatch batch = store.CreateBatch(storeType);
+
             foreach (byte[] hash in Store.GetHexHashesFromFile(sourceFile, store.HashLength, progress))
             {
                 ct.ThrowIfCancellationRequested();
@@ -217,7 +221,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
                     if (!batched)
                     {
                         batched = true;
-                        store.StartBatch(storeType);
+                        batch.Start();
                     }
 
                     store.AddToStore(hashes, storeType, progress, ct);
@@ -233,7 +237,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
             if (batched)
             {
                 progress.Status = "Sorting hashes into store";
-                store.EndBatch(storeType, progress, ct);
+                batch.Complete(progress, ct);
             }
 
             progress.Status = "Done";
@@ -495,6 +499,13 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
         public abstract byte[] ComputeHash(string text);
 
         public abstract void EndBatch(StoreType storeType, OperationProgress progress, CancellationToken ct);
+
+        public abstract void AbortBatch(StoreType storeType);
+
+        public StoreBatch CreateBatch(StoreType storeType)
+        {
+            return new StoreBatch(this, storeType);
+        }
 
         public abstract HashSet<byte[]> GetHashes(string range, StoreType storeType);
 

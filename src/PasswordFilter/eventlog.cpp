@@ -6,7 +6,7 @@
 #include "messages.h"
 #include <mutex>
 
-HANDLE eventlog::hlog;
+std::atomic<HANDLE> eventlog::hlog{ NULL };
 std::mutex eventlog::lock;
 
 eventlog::eventlog()
@@ -14,24 +14,24 @@ eventlog::eventlog()
 
 eventlog::~eventlog()
 {
-	if (hlog)
+	const HANDLE current = hlog.exchange(NULL, std::memory_order_acq_rel);
+	if (current != NULL)
 	{
-		DeregisterEventSource(hlog);
+		DeregisterEventSource(current);
 	}
 }
 
-void eventlog::init()
+void eventlog::init() noexcept
 {
-	try {
+	try
+	{
 		int count = 0;
 
 		while (getHandle() == NULL)
 		{
 			if (count > 30)
 			{
-				std::string message = "Event log initialization error\r\n";
-				message += "Could not obtain a handle to the event log service";
-				OutputDebugStringA(message.c_str());
+				OutputDebugStringA("Event log initialization error\r\nCould not obtain a handle to the event log service\r\n");
 				break;
 			}
 
@@ -39,22 +39,24 @@ void eventlog::init()
 			count++;
 		}
 
-		if (hlog != NULL)
+		const HANDLE current = hlog.load(std::memory_order_acquire);
+		if (current != NULL)
 		{
-			ReportEvent(hlog, EVENTLOG_INFORMATION_TYPE, 0, MSG_AGENT_INITIALIZED, NULL, 0, 0, NULL, NULL);
+			ReportEventW(current, EVENTLOG_INFORMATION_TYPE, 0, MSG_AGENT_INITIALIZED, NULL, 0, 0, NULL, NULL);
 		}
 	}
 	catch (std::exception const& e)
 	{
-		std::string message = "Event log initialization error\r\n";
-		message += e.what();
-		OutputDebugStringA(message.c_str());
+		OutputDebugStringA("Event log initialization error\r\n");
+		if (e.what() != nullptr)
+		{
+			OutputDebugStringA(e.what());
+			OutputDebugStringA("\r\n");
+		}
 	}
 	catch (...)
 	{
-		std::string message = "Event log initialization error\r\n";
-		message += "No exception information was available";
-		OutputDebugStringA(message.c_str());
+		OutputDebugStringA("Event log initialization error\r\nNo exception information was available\r\n");
 	}
 }
 
@@ -112,81 +114,89 @@ void eventlog::writeToFileLog(const std::wstring& message)
 	outfile.close();
 }
 
-HANDLE eventlog::getHandle()
+HANDLE eventlog::getHandle() noexcept
 {
-	if (eventlog::hlog == NULL)
+	HANDLE current = eventlog::hlog.load(std::memory_order_acquire);
+	if (current == NULL)
 	{
 		try
 		{
-			lock.lock();
+			std::lock_guard<std::mutex> guard(lock);
+			current = eventlog::hlog.load(std::memory_order_relaxed);
 
-			if (eventlog::hlog == NULL)
+			if (current == NULL)
 			{
-				eventlog::hlog = RegisterEventSource(NULL, L"LithnetPasswordProtection");
+				current = RegisterEventSource(NULL, L"LithnetPasswordProtection");
 
-				if (eventlog::hlog == NULL)
+				if (current != NULL)
 				{
-					const std::wstring message = L"Could not register event source LithnetPasswordProtection: " + std::to_wstring(GetLastError()) + L"\r\n";
+					eventlog::hlog.store(current, std::memory_order_release);
+				}
+				else
+				{
+					const DWORD lastError = GetLastError();
+					const std::wstring message = L"Could not register event source LithnetPasswordProtection: " + std::to_wstring(lastError) + L"\r\n";
 					writeToFileLog(message);
 				}
 			}
 		}
 		catch (...)
 		{
-			lock.unlock();
-			throw;
+			// Never allow logging fallback allocation or mutex errors to escape into LSASS.
+		}
+	}
+
+	return current;
+}
+
+void eventlog::logw(const WORD &severity, const DWORD &eventID, const int argCount, ...) noexcept
+{
+	LPCWSTR insertStrings[MaxInsertStrings] = {};
+	const int clampedCount = argCount < 0 ? 0 : (argCount > MaxInsertStrings ? MaxInsertStrings : argCount);
+
+	if (clampedCount > 0)
+	{
+		va_list arglist;
+		va_start(arglist, argCount);
+
+		for (int i = 0; i < clampedCount; i++)
+		{
+			insertStrings[i] = va_arg(arglist, LPCWSTR);
 		}
 
-		lock.unlock();
+		va_end(arglist);
 	}
-
-	return eventlog::hlog;
-}
-
-void eventlog::logw(const WORD &severity, const DWORD &eventID, const int argCount, ...)
-{
-	auto* pInsertStrings = new LPCWSTR[argCount];
-
-	va_list(arglist);
-	va_start(arglist, argCount);
-
-	for (int i = 0; i < argCount; i++)
-	{
-		pInsertStrings[i] = va_arg(arglist, LPCWSTR);
-	}
-
-	va_end(arglist);
 
 	const HANDLE hevent = getHandle();
 
-	if (hevent)
+	if (hevent != NULL)
 	{
-		ReportEvent(hevent, severity, 0, eventID, NULL, argCount, 0, pInsertStrings, NULL);
+		ReportEventW(hevent, severity, 0, eventID, NULL, static_cast<WORD>(clampedCount), 0, clampedCount > 0 ? insertStrings : NULL, NULL);
 	}
-
-	delete[] pInsertStrings;
 }
 
-void eventlog::log(const WORD &severity, const DWORD &eventID, const int argCount, ...)
+void eventlog::log(const WORD &severity, const DWORD &eventID, const int argCount, ...) noexcept
 {
-	auto* pInsertStrings = new LPCSTR[argCount];
+	LPCSTR insertStrings[MaxInsertStrings] = {};
+	const int clampedCount = argCount < 0 ? 0 : (argCount > MaxInsertStrings ? MaxInsertStrings : argCount);
 
-	va_list(arglist);
-	va_start(arglist, argCount);
-
-	for (int i = 0; i < argCount; i++)
+	if (clampedCount > 0)
 	{
-		pInsertStrings[i] = va_arg(arglist, LPCSTR);
-	}
+		va_list arglist;
+		va_start(arglist, argCount);
 
-	va_end(arglist);
+		for (int i = 0; i < clampedCount; i++)
+		{
+			insertStrings[i] = va_arg(arglist, LPCSTR);
+		}
+
+		va_end(arglist);
+	}
 
 	const HANDLE hevent = getHandle();
 
-	if (hevent)
+	if (hevent != NULL)
 	{
-		ReportEventA(hevent, severity, 0, eventID, NULL, argCount, 0, pInsertStrings, NULL);
+		ReportEventA(hevent, severity, 0, eventID, NULL, static_cast<WORD>(clampedCount), 0, clampedCount > 0 ? insertStrings : NULL, NULL);
 	}
-
-	delete[] pInsertStrings;
 }

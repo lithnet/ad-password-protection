@@ -80,6 +80,11 @@ namespace Lithnet.ActiveDirectory.PasswordProtection
             this.GetInstance(storeType).EndBatch(progress, ct);
         }
 
+        public override void AbortBatch(StoreType storeType)
+        {
+            this.GetInstance(storeType).AbortBatch();
+        }
+
         public override HashSet<byte[]> GetHashes(string range, StoreType storeType)
         {
             return this.GetInstance(storeType).GetHashes(range);

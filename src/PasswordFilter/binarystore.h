@@ -31,4 +31,5 @@ private:
 	std::wstring GetPasswordStoreFileName(const std::wstring &range) const;
 	std::wstring GetWordStoreFileName(const std::wstring & range) const;
 	bool IsHashInBinaryFile(const std::wstring &filename, const SecureArrayT<BYTE> & hashBytes) const;
+	[[noreturn]] void ThrowStoreError(DWORD error, const char* message) const;
 };

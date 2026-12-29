@@ -16,7 +16,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
             }
             else
             {
-                Global.OpenStore(this.Path);
+                Global.OpenStore(this.ResolveFileSystemPath(this.Path, nameof(this.Path)));
             }
 
             var result = new PSObject();

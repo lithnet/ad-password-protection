@@ -26,19 +26,22 @@ namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
 
         protected override void ProcessRecord()
         {
+            // Resolve on the pipeline thread, against the PowerShell location, before the import task starts.
+            string filename = this.ResolveFileSystemPath(this.Filename, nameof(this.Filename));
+
             Task task = Task.Run(() =>
             {
                 try
                 {
-                    bool isSorted = this.Sorted ?? Store.DoesHexHashFileAppearSorted(this.Filename, V3Store.BinaryHashLength);
+                    bool isSorted = this.Sorted ?? Store.DoesHexHashFileAppearSorted(filename, V3Store.BinaryHashLength);
 
                     if (isSorted)
                     {
-                        Store.ImportHexHashesFromSortedFile(Global.Store, StoreType.Word, this.Filename, this.token.Token, this.Progress);
+                        Store.ImportHexHashesFromSortedFile(Global.Store, StoreType.Word, filename, this.token.Token, this.Progress);
                     }
                     else
                     {
-                        Store.ImportHexHashesFromFile(Global.Store, StoreType.Word, this.Filename, this.token.Token, this.BatchSize, this.Progress);
+                        Store.ImportHexHashesFromFile(Global.Store, StoreType.Word, filename, this.token.Token, this.BatchSize, this.Progress);
                     }
                 }
                 catch (OperationCanceledException)
@@ -52,7 +55,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
                 Thread.Sleep(1000);
             }
 
-            task.ThrowIfFaulted();
+            this.ThrowIfStoreOperationFaulted(task, filename);
 
             this.EndProgressUpdate();
         }

@@ -23,11 +23,14 @@ namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
 
         protected override void ProcessRecord()
         {
+            // Resolve on the pipeline thread, against the PowerShell location, before the import task starts.
+            string filename = this.ResolveFileSystemPath(this.Filename, nameof(this.Filename));
+
             var task = Task.Run(() =>
             {
                 try
                 {
-                    Store.ImportPasswordsFromFile(Global.Store, StoreType.Password, this.Filename, this.token.Token, this.BatchSize, this.Progress);
+                    Store.ImportPasswordsFromFile(Global.Store, StoreType.Password, filename, this.token.Token, this.BatchSize, this.Progress);
                 }
                 catch (OperationCanceledException)
                 {
@@ -40,7 +43,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
                 Thread.Sleep(1000);
             }
 
-            task.ThrowIfFaulted();
+            this.ThrowIfStoreOperationFaulted(task, filename);
 
             this.EndProgressUpdate();
         }

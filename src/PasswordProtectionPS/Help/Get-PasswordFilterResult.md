@@ -149,7 +149,7 @@ The cmdlet will return one of the following values
 | DidNotMatchApprovalRegex      | The password did not match the regular expression required for approval                              |
 | MatchedRejectRegex            | The password did matched the rejection regular expression                                            |
 | ContainsAccountName           | The password contained the user's account name                                                       |
-| ContainsFullName              | The password contained all or part of the user's full name                                           |
+| ContainsFullName              | The password contained a part of the user's display name longer than three characters. The filter splits the display name at spaces. |
 | Compromised                   | The password was found in the compromised password store                                             |
 | CompromisedNormalizedPassword | The password was found in the compromised password store after the normalization rules were applied  |
 | BannedNormalizedWord          | The password was found in the banned word store after the normalization rules were applied           |

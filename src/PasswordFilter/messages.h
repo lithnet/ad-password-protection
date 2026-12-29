@@ -116,7 +116,7 @@
 //
 // MessageText:
 //
-// The password %1 request was rejected. The module is configured to deny password requests when an error occurs.
+// The password %1 request was rejected because an error occurred while evaluating password policy.
 //
 #define MSG_PASSWORD_REJECTED_ON_ERROR   ((DWORD)0x80002001L)
 

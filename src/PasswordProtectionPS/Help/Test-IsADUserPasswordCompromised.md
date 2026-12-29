@@ -45,19 +45,19 @@ The cmdlet will not check the password against other password policy settings. I
 
 ### Example 1
 ```powershell
-PS C:\> Test-IsADUserPasswordCompromised -AccountName ryan -DomainName lithnet
+PS C:\> Test-IsADUserPasswordCompromised -AccountName jsmith -DomainName contoso
 True
 ```
 
-This example checks to see if the password for the user ryan in the lithnet domain is present in the compromised password store.
+This example checks to see if the password for the user jsmith in the contoso domain is present in the compromised password store.
 
 ### Example 2
 ```powershell
-PS C:\> Test-IsADUserPasswordCompromised -Upn ryan@lithnet.io
+PS C:\> Test-IsADUserPasswordCompromised -Upn jsmith@contoso.com
 True
 ```
 
-This example checks to see if the password for the user ryan@lithnet.io is present in the compromised password store.
+This example checks to see if the password for the user jsmith@contoso.com is present in the compromised password store.
 
 ### Example 3
 ```powershell
@@ -69,23 +69,23 @@ This example checks to see if the password for the user with the specified SID i
 
 ### Example 4
 ```powershell
-PS C:\> Test-IsADUserPasswordCompromised -Upn ryan@lithnet.io -Server dc1.lithnet.local -Credentials (Get-Credential)
+PS C:\> Test-IsADUserPasswordCompromised -Upn jsmith@contoso.com -Server dc1.contoso.com -Credential (Get-Credential)
 False
 ```
 
-This example checks to see if the password for the user ryan@lithnet.io is present in the compromised password store, checking against dc1.lithnet.local using the specified credentials.
+This example checks to see if the password for the user jsmith@contoso.com is present in the compromised password store, checking against dc1.contoso.com using the specified credentials.
 
 ### Example 5
 ```powershell
 # cmdlet returns the hash when a compromised password was found
-PS C:\> Test-IsADUserPasswordCompromised -AccountName ryan -Domain lithnet -OutputCompromisedHashOnMatch
+PS C:\> Test-IsADUserPasswordCompromised -AccountName jsmith -Domain contoso -OutputCompromisedHashOnMatch
 8846f7eaee8fb117ad06bdd830b7586c
 
 # cmdlet returns nothing if the password isn't compromised
-PS C:\> Test-IsADUserPasswordCompromised -AccountName bob -Domain lithnet -OutputCompromisedHashOnMatch
+PS C:\> Test-IsADUserPasswordCompromised -AccountName bob -Domain contoso -OutputCompromisedHashOnMatch
 ```
 
-This example checks to see if the password for the user ryan in the lithnet domain is present in the compromised password store. If the password is compromised, the cmdlet will output the raw NTLM hash of the password. If the password is not compromised, the cmdlet will output nothing.
+This example checks to see if the password for the user jsmith in the contoso domain is present in the compromised password store. If the password is compromised, the cmdlet will output the raw NTLM hash of the password. If the password is not compromised, the cmdlet will output nothing.
 
 ## PARAMETERS
 

@@ -1,0 +1,4 @@
+summary: "Fixes an issue where password changes and resets could succeed in enforcement mode when a configured policy check could not complete"
+type: fix
+priority: normal
+breaking: false

@@ -46,7 +46,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
                 this.WriteVerbose($"Using proxy server {this.ProxyAddress}");
             }
 
-            HibpDownloader downloader = new HibpDownloader(Global.Store, proxyUri);
+            HibpDownloader downloader = CreateDownloader(Global.Store, proxyUri);
 
             if (this.MyInvocation.BoundParameters.ContainsKey(nameof(this.Reset)) && this.Reset)
             {
@@ -82,7 +82,7 @@ namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
                 HibpEtagMissingException missingEtagException = GetMissingEtagException(ex);
                 if (missingEtagException == null)
                 {
-                    throw;
+                    this.ThrowStoreOperationError(ex);
                 }
 
                 this.ThrowTerminatingError(new ErrorRecord(missingEtagException, "HibpEtagMissing", ErrorCategory.InvalidData, missingEtagException.HibpRange));
@@ -104,6 +104,11 @@ namespace Lithnet.ActiveDirectory.PasswordProtection.PowerShell
 
             this.WriteObject(results);
         }
+
+        /// <summary>
+        /// Creates the downloader used by the cmdlet. Tests replace it to supply responses without calling the HIBP API.
+        /// </summary>
+        internal static Func<Store, Uri, HibpDownloader> CreateDownloader { get; set; } = (store, proxy) => new HibpDownloader(store, proxy);
 
         private static HibpEtagMissingException GetMissingEtagException(Exception ex)
         {
